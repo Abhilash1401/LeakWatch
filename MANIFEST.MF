@@ -1,0 +1,6 @@
+Manifest-Version: 1.0
+Main-Class: com.leakwatch.LeakWatchMain
+Premain-Class: com.leakwatch.agent.LeakWatchAgent
+Agent-Class: com.leakwatch.agent.LeakWatchAgent
+Can-Redefine-Classes: false
+Can-Retransform-Classes: false

@@ -1,0 +1,5 @@
+out/
+leakwatch-reports/
+leakwatch-reports-test/
+*.log
+*.class

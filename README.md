@@ -60,3 +60,32 @@ java -javaagent:leakwatch.jar -jar leakwatch.jar --mode=DEMO
 - `--demo-cycles=<count>` (default: `8`)
 - `--trigger-gc=<true|false>` (default: `true`)
 - `--help`
+
+## Standalone PID Test Workloads
+
+The two examples in `examples/` are intentionally outside the LeakWatch source tree.
+Compile them into the same output directory as LeakWatch:
+
+```text
+javac -d out examples/LeakableApp.java examples/NonLeakableApp.java
+```
+
+Run each workload in a separate terminal. The leakable example retains payloads
+until its configurable cap (64 MB by default); the non-leakable example creates
+the same size batches but releases them after each iteration:
+
+```text
+java -cp out LeakableApp
+java -cp out NonLeakableApp
+```
+
+Optionally set the leakable example's cap from 1 to 1024 MB:
+
+```text
+java -cp out LeakableApp 32
+```
+
+Open the LeakWatch GUI and select the printed PID in the **Check Java PID** tab,
+or run `java -jar LeakWatch.jar --pid=<PID> --pid-duration=5`. Attach checks may
+require LeakWatch and the target JVM to run as the same user and use a compatible
+JDK. Stop either workload with Ctrl+C.

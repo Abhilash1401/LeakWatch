@@ -22,6 +22,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.LinkedHashMap;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 /**
  * Pure-Java remote JVM leak checker using the JDK Attach API
@@ -44,17 +48,61 @@ public final class PidLeakChecker {
      * Lists all locally running Java processes visible to the Attach API.
      */
     public static List<JavaProcessInfo> listJavaProcesses() {
-        String selfPid = String.valueOf(ProcessHandle.current().pid());
-        List<JavaProcessInfo> list = new ArrayList<>();
+        Map<String, JavaProcessInfo> discovered = new LinkedHashMap<>();
+
         for (VirtualMachineDescriptor desc : VirtualMachine.list()) {
-            if (!desc.id().equals(selfPid)) {
-                String display = desc.displayName() == null || desc.displayName().isBlank()
-                        ? "<unnamed java process>"
-                        : desc.displayName();
-                list.add(new JavaProcessInfo(desc.id(), display));
+            String display = desc.displayName();
+            if (display == null || display.isBlank()) {
+                display = readProcCommandLine(desc.id());
             }
+            if (display == null || display.isBlank()) {
+                display = "<Java process>";
+            }
+            discovered.put(desc.id(), new JavaProcessInfo(desc.id(), display));
         }
+
+        // Attach API descriptors are the most accurate source, but /proc discovery
+        // keeps locally running JVMs visible even when Attach API metadata is
+        // incomplete or restricted.
+        try (java.util.stream.Stream<Path> entries = Files.list(Paths.get("/proc"))) {
+            entries.filter(path -> path.getFileName().toString().matches("\\d+"))
+                    .forEach(path -> {
+                        String pid = path.getFileName().toString();
+                        if (discovered.containsKey(pid)) {
+                            return;
+                        }
+                        String cmd = readProcCommandLine(pid);
+                        if (cmd != null && looksLikeJavaCommand(cmd)) {
+                            discovered.put(pid, new JavaProcessInfo(pid, cmd));
+                        }
+                    });
+        } catch (Exception ignored) {
+            // Non-Linux or restricted /proc: Attach API results remain available.
+        }
+
+        List<JavaProcessInfo> list = new ArrayList<>(discovered.values());
+        list.sort(Comparator.comparingInt(p -> Integer.parseInt(p.pid)));
         return list;
+    }
+
+    private static String readProcCommandLine(String pid) {
+        try {
+            byte[] bytes = Files.readAllBytes(Paths.get("/proc", pid, "cmdline"));
+            if (bytes.length == 0) {
+                return null;
+            }
+            String cmd = new String(bytes).replace('\0', ' ').trim();
+            return cmd.isBlank() ? null : cmd;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static boolean looksLikeJavaCommand(String cmd) {
+        String lower = cmd.toLowerCase(Locale.ROOT);
+        return lower.contains("/java ") || lower.endsWith("/java")
+                || lower.contains("/jshell ") || lower.endsWith("/jshell")
+                || lower.contains("/jdk") && lower.contains("bin/");
     }
 
     /**
@@ -70,6 +118,14 @@ public final class PidLeakChecker {
 
         if (pid == null || pid.isBlank()) {
             throw new IllegalArgumentException("PID must not be blank");
+        }
+        try {
+            long targetPid = Long.parseLong(pid.trim());
+            if (targetPid <= 0) {
+                throw new NumberFormatException();
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("PID must be a positive integer: " + pid);
         }
         int duration = Math.max(2, durationSeconds);
 

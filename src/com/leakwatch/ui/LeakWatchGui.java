@@ -114,6 +114,8 @@ public final class LeakWatchGui extends JFrame {
 
     private Timer refreshTimer;
     private volatile boolean workloadRunning = false;
+    private volatile boolean suppressPidSelectionCheck = false;
+    private int refreshPidCounter = 0;
 
     private LeakWatchGui(LeakWatchConfig initialConfig) {
         super("LeakWatch - Memory Leak Detection & Analysis Tool");
@@ -274,6 +276,11 @@ public final class LeakWatchGui extends JFrame {
         pidComboBox = new JComboBox<>();
         pidComboBox.setEditable(true);
         pidComboBox.setPreferredSize(new Dimension(380, 28));
+        pidComboBox.addActionListener(e -> {
+            if (!suppressPidSelectionCheck && "comboBoxChanged".equals(e.getActionCommand())) {
+                onCheckPid();
+            }
+        });
 
         pidDurationSpinner = new JSpinner(new SpinnerNumberModel(5, 2, 60, 1));
         refreshPidsButton = styledButton("Refresh", RAISED_DARK);
@@ -338,10 +345,27 @@ public final class LeakWatchGui extends JFrame {
         if (pidComboBox == null) {
             return;
         }
+        String selectedPid = "";
+        Object selected = pidComboBox.getSelectedItem();
+        if (selected != null) {
+            String raw = selected.toString().trim();
+            int dash = raw.indexOf(" - ");
+            selectedPid = dash > 0 ? raw.substring(0, dash).trim() : raw;
+        }
+        suppressPidSelectionCheck = true;
         pidComboBox.removeAllItems();
         for (PidLeakChecker.JavaProcessInfo p : PidLeakChecker.listJavaProcesses()) {
             pidComboBox.addItem(p.toString());
+            if (p.getPid().equals(selectedPid)) {
+                pidComboBox.setSelectedItem(p.toString());
+            }
         }
+        if (pidComboBox.getItemCount() == 0) {
+            pidComboBox.setSelectedItem("");
+        } else if (selectedPid.isBlank()) {
+            pidComboBox.setSelectedIndex(0);
+        }
+        suppressPidSelectionCheck = false;
     }
 
     private void onCheckPid() {
@@ -540,6 +564,12 @@ public final class LeakWatchGui extends JFrame {
             collectedKpiLabel.setText(String.valueOf(tracker.getTotalCollectedCount()));
 
             heapChartPanel.addSample(snap.getHeapUsedBytes() / (1024.0 * 1024.0));
+
+            refreshPidCounter++;
+            if (refreshPidCounter >= 12) {
+                refreshPidCounter = 0;
+                refreshPidList();
+            }
         } catch (Throwable ignored) {
             // Keep UI responsive even if a sample fails
         }

@@ -19,11 +19,11 @@ import java.util.Map;
  */
 public final class SimulatedWorkload {
 
-    /** Simulated unbounded cache (intentional leak pattern 1: static map without eviction). */
-    private static final Map<String, UnboundedCacheEntry> LEAKY_CACHE = new HashMap<>();
+    /** Simulated unbounded cache (intentional leak pattern 1: no eviction). */
+    private final Map<String, UnboundedCacheEntry> leakyCache = new HashMap<>();
 
-    /** Simulated listener registry (intentional leak pattern 2: static registry never unregistered). */
-    private static final List<LingeringSessionListener> LISTENER_REGISTRY = new ArrayList<>();
+    /** Simulated listener registry (intentional leak pattern 2: never unregistered). */
+    private final List<LingeringSessionListener> listenerRegistry = new ArrayList<>();
 
     private final LeakWatchConfig config;
     private final LeakWatchLogger logger;
@@ -37,8 +37,8 @@ public final class SimulatedWorkload {
         this.logger = logger;
         this.tracker = tracker;
 
-        tracker.registerCollection("SimulatedWorkload.leakyCache", LEAKY_CACHE);
-        tracker.registerCollection("SimulatedWorkload.listenerRegistry", LISTENER_REGISTRY);
+        tracker.registerCollection("SimulatedWorkload.leakyCache", leakyCache);
+        tracker.registerCollection("SimulatedWorkload.listenerRegistry", listenerRegistry);
     }
 
     /**
@@ -46,6 +46,8 @@ public final class SimulatedWorkload {
      * normal short-lived objects and leaking objects, while triggering periodic GC.
      */
     public void run() {
+        leakyCache.clear();
+        listenerRegistry.clear();
         int cycles = config.getDemoCycles();
         logger.info("SimulatedWorkload", "Starting simulated workload for " + cycles + " cycles...");
 
@@ -57,14 +59,14 @@ public final class SimulatedWorkload {
             for (int i = 0; i < 6; i++) {
                 String key = "cache-key-" + cycle + "-" + i;
                 UnboundedCacheEntry entry = new UnboundedCacheEntry(key, new byte[4096]);
-                LEAKY_CACHE.put(key, entry);
+                leakyCache.put(key, entry);
                 tracker.trackAllocation(entry, "UnboundedCache");
             }
 
             // 3. Intentional Leak 2: Lingering listener references never unregistered
             for (int i = 0; i < 3; i++) {
                 LingeringSessionListener listener = new LingeringSessionListener("session-" + cycle + "-" + i);
-                LISTENER_REGISTRY.add(listener);
+                listenerRegistry.add(listener);
                 tracker.trackAllocation(listener, "LingeringListener");
             }
 
@@ -80,8 +82,8 @@ public final class SimulatedWorkload {
                     cycles,
                     tracker.getTotalTrackedCount(),
                     tracker.getTotalCollectedCount(),
-                    LEAKY_CACHE.size(),
-                    LISTENER_REGISTRY.size()));
+                    leakyCache.size(),
+                    listenerRegistry.size()));
 
             try {
                 Thread.sleep(Math.min(config.getSamplingIntervalMs(), 300L));
@@ -91,6 +93,14 @@ public final class SimulatedWorkload {
                 break;
             }
         }
+    }
+
+    public int getLeakyCacheSize() {
+        return leakyCache.size();
+    }
+
+    public int getListenerRegistrySize() {
+        return listenerRegistry.size();
     }
 
     private void allocateShortLivedBatch(int cycle, int count) {

@@ -30,6 +30,9 @@ mvn clean package
 The shaded JAR includes the JDBC driver and agent manifest:
 `target/LeakWatch.jar`.
 
+On Windows, double-click `Start-LeakWatch.bat` in the project folder to launch
+the GUI using the included `LeakWatch.jar`. Java 17 or newer must be installed.
+
 ### 2. Launch Pure-Java Swing GUI Dashboard
 ```text
 java -jar target/LeakWatch.jar --mode=GUI

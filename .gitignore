@@ -1,4 +1,6 @@
 out/
+target/
+dependency-reduced-pom.xml
 leakwatch-reports/
 leakwatch-reports-test/
 *.log

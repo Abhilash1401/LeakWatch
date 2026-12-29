@@ -9,6 +9,7 @@ import javax.management.ObjectName;
 import javax.management.remote.JMXConnector;
 import javax.management.remote.JMXConnectorFactory;
 import javax.management.remote.JMXServiceURL;
+import java.io.IOException;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryMXBean;
@@ -22,7 +23,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.LinkedHashMap;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -128,6 +128,7 @@ public final class PidLeakChecker {
             throw new IllegalArgumentException("PID must be a positive integer: " + pid);
         }
         int duration = Math.max(2, durationSeconds);
+        long startedAtMillis = System.currentTimeMillis();
 
         logger.info("PidLeakChecker", "Attaching to Java PID " + pid + "...");
         VirtualMachine vm = VirtualMachine.attach(pid);
@@ -144,7 +145,14 @@ public final class PidLeakChecker {
             }
 
             JMXServiceURL url = new JMXServiceURL(jmxAddress);
-            connector = JMXConnectorFactory.connect(url);
+            try {
+                connector = JMXConnectorFactory.connect(url);
+            } catch (IOException e) {
+                throw new IOException(
+                        "Could not connect to the target JVM's local JMX endpoint. The target may advertise "
+                                + "an unreachable RMI hostname or require JMX authentication/TLS: " + e.getMessage(),
+                        e);
+            }
             MBeanServerConnection mbsc = connector.getMBeanServerConnection();
 
             MemoryMXBean remoteMem = ManagementFactory.newPlatformMXBeanProxy(
@@ -161,8 +169,8 @@ public final class PidLeakChecker {
             MemoryUsage t1Heap = remoteMem.getHeapMemoryUsage();
             long t1GcCount = sumGcCount(remoteGcs);
             Map<String, ClassHistEntry> histT1 = captureClassHistogram(mbsc);
-            List<Double> heapSamplesMb = new ArrayList<>();
-            heapSamplesMb.add(t1Heap.getUsed() / (1024.0 * 1024.0));
+            List<HeapSample> heapSamples = new ArrayList<>();
+            heapSamples.add(new HeapSample(System.currentTimeMillis(), t1Heap.getUsed()));
 
             logger.info("PidLeakChecker", String.format(Locale.US,
                     "PID %s baseline T1: heap=%.2f MB, GC=%d cycles. Sampling for %ds...",
@@ -172,7 +180,7 @@ public final class PidLeakChecker {
             for (int i = 0; i < steps; i++) {
                 Thread.sleep(1000L);
                 MemoryUsage sample = remoteMem.getHeapMemoryUsage();
-                heapSamplesMb.add(sample.getUsed() / (1024.0 * 1024.0));
+                heapSamples.add(new HeapSample(System.currentTimeMillis(), sample.getUsed()));
             }
 
             // Trigger GC on target JVM if supported, then take T2 snapshot
@@ -184,6 +192,7 @@ public final class PidLeakChecker {
             }
 
             MemoryUsage t2Heap = remoteMem.getHeapMemoryUsage();
+            heapSamples.add(new HeapSample(System.currentTimeMillis(), t2Heap.getUsed()));
             long t2GcCount = sumGcCount(remoteGcs);
             Map<String, ClassHistEntry> histT2 = captureClassHistogram(mbsc);
 
@@ -229,6 +238,7 @@ public final class PidLeakChecker {
 
             logger.info("PidLeakChecker", "PID " + pid + " Verdict: " + verdict + " — " + reason);
 
+            long completedAtMillis = System.currentTimeMillis();
             return new PidCheckResult(
                     pid,
                     verdict,
@@ -242,8 +252,10 @@ public final class PidLeakChecker {
                     growthRateKbPerSec,
                     t1GcCount,
                     t2GcCount,
-                    heapSamplesMb,
-                    growingClasses
+                    heapSamples,
+                    growingClasses,
+                    startedAtMillis,
+                    completedAtMillis
             );
         } finally {
             if (connector != null) {
@@ -401,6 +413,25 @@ public final class PidLeakChecker {
         }
     }
 
+    /** One timestamped heap reading from a PID observation window. */
+    public static final class HeapSample {
+        private final long capturedAtMillis;
+        private final long heapUsedBytes;
+
+        public HeapSample(long capturedAtMillis, long heapUsedBytes) {
+            this.capturedAtMillis = capturedAtMillis;
+            this.heapUsedBytes = heapUsedBytes;
+        }
+
+        public long getCapturedAtMillis() {
+            return capturedAtMillis;
+        }
+
+        public long getHeapUsedBytes() {
+            return heapUsedBytes;
+        }
+    }
+
     /** Result of checking a target Java PID for memory leaks. */
     public static final class PidCheckResult {
         private final String pid;
@@ -415,8 +446,10 @@ public final class PidLeakChecker {
         private final double growthRateKbPerSec;
         private final long t1GcCount;
         private final long t2GcCount;
-        private final List<Double> heapSamplesMb;
+        private final List<HeapSample> heapSamples;
         private final List<ClassGrowth> growingClasses;
+        private final long startedAtMillis;
+        private final long completedAtMillis;
 
         public PidCheckResult(
                 String pid,
@@ -431,8 +464,10 @@ public final class PidLeakChecker {
                 double growthRateKbPerSec,
                 long t1GcCount,
                 long t2GcCount,
-                List<Double> heapSamplesMb,
-                List<ClassGrowth> growingClasses) {
+                List<HeapSample> heapSamples,
+                List<ClassGrowth> growingClasses,
+                long startedAtMillis,
+                long completedAtMillis) {
             this.pid = pid;
             this.verdict = verdict;
             this.leaking = leaking;
@@ -445,8 +480,10 @@ public final class PidLeakChecker {
             this.growthRateKbPerSec = growthRateKbPerSec;
             this.t1GcCount = t1GcCount;
             this.t2GcCount = t2GcCount;
-            this.heapSamplesMb = Collections.unmodifiableList(heapSamplesMb);
-            this.growingClasses = Collections.unmodifiableList(growingClasses);
+            this.heapSamples = List.copyOf(heapSamples);
+            this.growingClasses = List.copyOf(growingClasses);
+            this.startedAtMillis = startedAtMillis;
+            this.completedAtMillis = completedAtMillis;
         }
 
         public String getPid() {
@@ -497,12 +534,28 @@ public final class PidLeakChecker {
             return t2GcCount;
         }
 
+        public List<HeapSample> getHeapSamples() {
+            return heapSamples;
+        }
+
         public List<Double> getHeapSamplesMb() {
-            return heapSamplesMb;
+            List<Double> samples = new ArrayList<>(heapSamples.size());
+            for (HeapSample sample : heapSamples) {
+                samples.add(sample.getHeapUsedBytes() / (1024.0 * 1024.0));
+            }
+            return Collections.unmodifiableList(samples);
         }
 
         public List<ClassGrowth> getGrowingClasses() {
             return growingClasses;
+        }
+
+        public long getStartedAtMillis() {
+            return startedAtMillis;
+        }
+
+        public long getCompletedAtMillis() {
+            return completedAtMillis;
         }
     }
 }

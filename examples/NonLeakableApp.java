@@ -12,6 +12,7 @@ public final class NonLeakableApp {
     }
 
     public static void main(String[] args) throws InterruptedException {
+        System.setProperty("java.rmi.server.hostname", "127.0.0.1");
         if (args.length != 0) {
             throw new IllegalArgumentException("Usage: NonLeakableApp");
         }

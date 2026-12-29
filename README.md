@@ -4,7 +4,7 @@ The Swing dashboard direction follows the [unslop](https://github.com/heydamir/u
 design skill by Damir Sokolovsky, licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-**LeakWatch** is a 100% pure Java (JDK 17+ / 21 compatible) memory leak detection and retention analysis tool built using standard Java monitoring, management, reference, and instrumentation APIs (`java.lang.management`, `WeakReference`, `PhantomReference`, `ReferenceQueue`, `WeakHashMap`, `StackWalker`, and optional `java.lang.instrument`).
+**LeakWatch** is a Java 17+ memory leak detection and retention analysis tool built using standard Java monitoring, management, reference, and instrumentation APIs (`java.lang.management`, `WeakReference`, `PhantomReference`, `ReferenceQueue`, `WeakHashMap`, `StackWalker`, and optional `java.lang.instrument`). MySQL/MariaDB PID-result persistence uses MariaDB Connector/J 4.0.0 (LGPL-2.1-or-later).
 
 ## Architecture & Packages
 
@@ -13,38 +13,41 @@ design skill by Damir Sokolovsky, licensed under
 - `com.leakwatch.agent` — `LeakWatchAgent` (optional `-javaagent` support via `premain`/`agentmain` and `Instrumentation.getObjectSize`).
 - `com.leakwatch.analyzer` — `RetentionAnalyzer`, `RetentionMetrics`, `LeakSuspect`, and `LeakSeverity` (cross-GC survival analysis, T1→T2 heap growth, collection growth inspection).
 - `com.leakwatch.report` — `ReportGenerator` (console summary, timestamped `.txt` report, and pure-Java `.json` report).
+- `com.leakwatch.database` — MySQL/MariaDB connection configuration, confirmation-based database/schema setup, and transactional PID-check persistence.
 - `com.leakwatch.demo` — `SimulatedWorkload` (normal GC-collected objects + unbounded cache leak + lingering listener leak) and `LeakWatchSelfTest`.
 - `com.leakwatch.ui` — `LeakWatchGui` (pure-Java Swing dashboard with live heap chart, suspect inspector, collection growth table, and report export).
 - `com.leakwatch.LeakWatchMain` — Main CLI entrypoint with background sampling and shutdown hook cleanup.
 
-## Compile & Run (Pure JDK Tools)
+## Compile & Run
 
 From the `leakwatch` directory:
 
-### 1. Compile
+### 1. Build the runnable JAR
 ```text
-javac -d out src/com/leakwatch/config/*.java src/com/leakwatch/agent/*.java src/com/leakwatch/tracker/*.java src/com/leakwatch/analyzer/*.java src/com/leakwatch/report/*.java src/com/leakwatch/demo/*.java src/com/leakwatch/ui/*.java src/com/leakwatch/*.java
+mvn clean package
 ```
+
+The shaded JAR includes the JDBC driver and agent manifest:
+`target/LeakWatch.jar`.
 
 ### 2. Launch Pure-Java Swing GUI Dashboard
 ```text
-java -cp out com.leakwatch.LeakWatchMain --mode=GUI
+java -jar target/LeakWatch.jar --mode=GUI
 ```
 
 ### 3. Run Built-in Demo (CLI Mode)
 ```text
-java -cp out com.leakwatch.LeakWatchMain --mode=DEMO
+java -jar target/LeakWatch.jar --mode=DEMO
 ```
 
 ### 3. Run Pure-Java Self-Test Verification
 ```text
-java -cp out com.leakwatch.LeakWatchMain --mode=VERIFY
+java -jar target/LeakWatch.jar --mode=VERIFY
 ```
 
 ### 4. Optional: Package & Run with `-javaagent`
 ```text
-jar cfm leakwatch.jar MANIFEST.MF -C out .
-java -javaagent:leakwatch.jar -jar leakwatch.jar --mode=DEMO
+java -javaagent:target/LeakWatch.jar -jar target/LeakWatch.jar --mode=DEMO
 ```
 
 ### 5. CLI Options
@@ -89,3 +92,28 @@ Open the LeakWatch GUI and select the printed PID in the **Check Java PID** tab,
 or run `java -jar LeakWatch.jar --pid=<PID> --pid-duration=5`. Attach checks may
 require LeakWatch and the target JVM to run as the same user and use a compatible
 JDK. Stop either workload with Ctrl+C.
+
+## Database Connection and PID Check History
+
+1. Open the **Database** tab in the GUI and enter the MySQL/MariaDB host, port,
+   database name, username, and password. Passwords are held only in memory for
+   the current app session and are not written to logs or configuration files.
+2. Keep **Require verified TLS** enabled for remote servers. Disable it only for a
+   trusted local development server that has no trusted TLS certificate.
+3. Click **Connect and prepare schema**. An existing database is reused. If the
+   requested database is missing, LeakWatch asks before creating it. LeakWatch
+   separately asks before creating any missing tables; existing tables and rows
+   are not replaced.
+4. Open **Check Java PID**, select a running Java process, and run the check.
+   Successful checks are stored automatically when the database is connected.
+   The Database tab displays recent checks.
+
+LeakWatch creates these tables only after confirmation:
+
+- `leakwatch_pid_checks` — PID, verdict, observation interval, heap/GC summary, and reason.
+- `leakwatch_heap_samples` — timestamped heap samples for each check.
+- `leakwatch_class_growth` — class histogram growth between the before/after samples.
+
+The PID Attach API does not provide external-object allocation stack traces or
+allocation/free interception; the stored PID records therefore contain heap
+samples and class growth rather than those flowchart stages.

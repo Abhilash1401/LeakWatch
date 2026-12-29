@@ -7,6 +7,8 @@ import com.leakwatch.analyzer.RetentionMetrics;
 import com.leakwatch.config.LeakWatchConfig;
 import com.leakwatch.config.LeakWatchLogger;
 import com.leakwatch.demo.SimulatedWorkload;
+import com.leakwatch.database.MySqlConnectionConfig;
+import com.leakwatch.database.MySqlDatabase;
 import com.leakwatch.report.ReportGenerator;
 import com.leakwatch.tracker.AllocationTracker;
 import com.leakwatch.tracker.HeapMonitor;
@@ -14,10 +16,12 @@ import com.leakwatch.tracker.PidLeakChecker;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
+import javax.swing.JPasswordField;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
@@ -25,6 +29,7 @@ import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
@@ -44,10 +49,15 @@ import java.awt.RenderingHints;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Path;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Pure-Java Swing GUI dashboard for LeakWatch.
@@ -111,6 +121,16 @@ public final class LeakWatchGui extends JFrame {
     private JLabel pidVerdictLabel;
     private JTextArea pidSummaryArea;
     private DefaultTableModel pidClassesModel;
+    private JTextField dbHostField;
+    private JTextField dbPortField;
+    private JTextField dbNameField;
+    private JTextField dbUsernameField;
+    private JPasswordField dbPasswordField;
+    private JCheckBox dbTlsCheckBox;
+    private JButton dbConnectButton;
+    private JLabel dbStatusLabel;
+    private DefaultTableModel dbHistoryModel;
+    private volatile MySqlDatabase connectedDatabase;
 
     private Timer refreshTimer;
     private volatile boolean workloadRunning = false;
@@ -251,6 +271,7 @@ public final class LeakWatchGui extends JFrame {
         tabs.addTab("Leak Suspects", buildSuspectsTab());
         tabs.addTab("Class Retention", buildClassMetricsTab());
         tabs.addTab("Monitored Collections", buildCollectionsTab());
+        tabs.addTab("Database", buildDatabaseTab());
         tabs.addTab("Live Logs", buildLogsTab());
 
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, heapChartPanel, tabs);
@@ -377,7 +398,9 @@ public final class LeakWatchGui extends JFrame {
         String raw = selected.toString().trim();
         int dash = raw.indexOf(" - ");
         String pid = dash > 0 ? raw.substring(0, dash).trim() : raw;
+        String processName = dash > 0 ? raw.substring(dash + 3).trim() : "PID " + pid;
         int duration = (Integer) pidDurationSpinner.getValue();
+        MySqlDatabase databaseAtStart = connectedDatabase;
 
         checkPidButton.setEnabled(false);
         pidVerdictLabel.setText("VERDICT: Checking PID " + pid + " for " + duration + "s...");
@@ -388,6 +411,22 @@ public final class LeakWatchGui extends JFrame {
             try {
                 PidLeakChecker.PidCheckResult res = PidLeakChecker.checkPid(
                         pid, duration, config.getHeapUsageThresholdPercent(), logger);
+                List<MySqlDatabase.PidCheckRecord> recentChecks = null;
+                String databaseError = null;
+                boolean savedToDatabase = false;
+                if (databaseAtStart != null) {
+                    try {
+                        databaseAtStart.savePidCheck(res, processName, duration);
+                        recentChecks = databaseAtStart.getRecentChecks(25);
+                        savedToDatabase = true;
+                    } catch (java.sql.SQLException e) {
+                        databaseError = e.getMessage();
+                        logger.error("LeakWatchGui", "Failed to save PID check " + pid + " to database", e);
+                    }
+                }
+                final List<MySqlDatabase.PidCheckRecord> completedChecks = recentChecks;
+                final String saveError = databaseError;
+                final boolean wasSaved = savedToDatabase;
                 SwingUtilities.invokeLater(() -> {
                     pidVerdictLabel.setText("PID " + res.getPid() + " VERDICT: " + res.getVerdict());
                     pidVerdictLabel.setForeground(res.isLeaking() ? ACCENT_RED : ACCENT_GREEN);
@@ -416,10 +455,20 @@ public final class LeakWatchGui extends JFrame {
                                 String.format(Locale.US, "+%.2f", cg.getDeltaBytes() / 1024.0)
                         });
                     }
-                    for (double sample : res.getHeapSamplesMb()) {
-                        heapChartPanel.addSample(sample);
+                    for (PidLeakChecker.HeapSample sample : res.getHeapSamples()) {
+                        heapChartPanel.addSample(sample.getHeapUsedBytes() / (1024.0 * 1024.0));
                     }
-                    statusLabel.setText("PID " + res.getPid() + " check complete: " + res.getVerdict());
+                    if (wasSaved) {
+                        refreshDatabaseHistory(completedChecks);
+                        statusLabel.setText("PID " + res.getPid() + " check complete and saved to the database: "
+                                + res.getVerdict());
+                    } else if (saveError != null) {
+                        statusLabel.setText("PID " + res.getPid() + " check complete, but database save failed: "
+                                + saveError);
+                    } else {
+                        statusLabel.setText("PID " + res.getPid() + " check complete: " + res.getVerdict()
+                                + " (not saved; connect a database to persist checks)");
+                    }
                 });
             } catch (Throwable t) {
                 logger.error("LeakWatchGui", "PID check failed for PID " + pid, t);
@@ -520,6 +569,207 @@ public final class LeakWatchGui extends JFrame {
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(new JScrollPane(logArea), BorderLayout.CENTER);
         return panel;
+    }
+
+    private JPanel buildDatabaseTab() {
+        JPanel root = new JPanel(new BorderLayout(12, 12));
+        root.setBackground(BG_DARK);
+        root.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+
+        JPanel connectionPanel = new JPanel(new BorderLayout(8, 8));
+        connectionPanel.setBackground(PANEL_DARK);
+        connectionPanel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(HAIRLINE),
+                BorderFactory.createEmptyBorder(12, 12, 12, 12)
+        ));
+
+        JPanel fields = new JPanel(new GridLayout(2, 6, 8, 8));
+        fields.setOpaque(false);
+        dbHostField = new JTextField("127.0.0.1");
+        dbPortField = new JTextField("3306");
+        dbNameField = new JTextField("leakwatch");
+        dbUsernameField = new JTextField("root");
+        dbPasswordField = new JPasswordField();
+        dbTlsCheckBox = new JCheckBox("Require verified TLS", true);
+        dbTlsCheckBox.setOpaque(false);
+        dbTlsCheckBox.setForeground(TEXT_LIGHT);
+        dbTlsCheckBox.setToolTipText("Uncheck only for a trusted local development database.");
+
+        fields.add(styledLabel("Host"));
+        fields.add(styledLabel("Port"));
+        fields.add(styledLabel("Database"));
+        fields.add(styledLabel("Username"));
+        fields.add(styledLabel("Password"));
+        fields.add(styledLabel("Transport"));
+        fields.add(dbHostField);
+        fields.add(dbPortField);
+        fields.add(dbNameField);
+        fields.add(dbUsernameField);
+        fields.add(dbPasswordField);
+        fields.add(dbTlsCheckBox);
+
+        JPanel actions = new JPanel(new BorderLayout(8, 8));
+        actions.setOpaque(false);
+        dbStatusLabel = new JLabel("Not connected. PID checks will be stored after a successful connection.");
+        dbStatusLabel.setForeground(TEXT_MUTED);
+        dbConnectButton = styledButton("Connect and prepare schema", ACCENT_BLUE);
+        dbConnectButton.addActionListener(e -> connectDatabase());
+        actions.add(dbStatusLabel, BorderLayout.CENTER);
+        actions.add(dbConnectButton, BorderLayout.EAST);
+
+        JLabel explanation = styledLabel(
+                "Existing databases are reused. LeakWatch asks before creating a missing database or any missing tables.");
+        JPanel connectionContent = new JPanel(new BorderLayout(8, 8));
+        connectionContent.setOpaque(false);
+        connectionContent.add(fields, BorderLayout.NORTH);
+        connectionContent.add(explanation, BorderLayout.CENTER);
+        connectionContent.add(actions, BorderLayout.SOUTH);
+        connectionPanel.add(connectionContent, BorderLayout.CENTER);
+
+        dbHistoryModel = new DefaultTableModel(
+                new String[]{"Check ID", "PID", "Process", "Verdict", "Completed", "Heap Delta (KB)"},
+                0
+        ) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        JTable historyTable = new JTable(dbHistoryModel);
+        historyTable.setRowHeight(24);
+
+        JPanel historyPanel = new JPanel(new BorderLayout(8, 8));
+        historyPanel.setBackground(BG_DARK);
+        historyPanel.add(styledLabel("Recent PID checks"), BorderLayout.NORTH);
+        historyPanel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
+
+        root.add(connectionPanel, BorderLayout.NORTH);
+        root.add(historyPanel, BorderLayout.CENTER);
+        return root;
+    }
+
+    private void connectDatabase() {
+        MySqlConnectionConfig connectionConfig;
+        try {
+            int port = Integer.parseInt(dbPortField.getText().trim());
+            connectionConfig = new MySqlConnectionConfig(
+                    dbHostField.getText(),
+                    port,
+                    dbNameField.getText().trim(),
+                    dbUsernameField.getText(),
+                    new String(dbPasswordField.getPassword()),
+                    dbTlsCheckBox.isSelected()
+            );
+        } catch (IllegalArgumentException e) {
+            dbStatusLabel.setForeground(ACCENT_RED);
+            dbStatusLabel.setText("Invalid connection settings: " + e.getMessage());
+            return;
+        }
+
+        connectedDatabase = null;
+        dbConnectButton.setEnabled(false);
+        dbStatusLabel.setForeground(ACCENT_BLUE);
+        dbStatusLabel.setText("Connecting and checking the requested database...");
+
+        Thread worker = new Thread(() -> {
+            try {
+                MySqlDatabase candidate = new MySqlDatabase(connectionConfig);
+                candidate.testServerConnection();
+
+                if (!candidate.databaseExists()) {
+                    boolean approved = confirmDatabaseAction(
+                            "Create database?",
+                            "Database '" + connectionConfig.getDatabase()
+                                    + "' does not exist. Create it on " + connectionConfig.getHost()
+                                    + ":" + connectionConfig.getPort() + "?");
+                    if (!approved) {
+                        SwingUtilities.invokeLater(() -> {
+                            dbStatusLabel.setForeground(TEXT_MUTED);
+                            dbStatusLabel.setText("Canceled. The missing database was not created.");
+                        });
+                        return;
+                    }
+                    candidate.createDatabase();
+                }
+
+                Set<String> missingTables = candidate.getMissingTables();
+                if (!missingTables.isEmpty()) {
+                    boolean approved = confirmDatabaseAction(
+                            "Create missing tables?",
+                            "Create these LeakWatch tables in the existing database '"
+                                    + connectionConfig.getDatabase() + "'?\n\n"
+                                    + String.join(", ", missingTables));
+                    if (!approved) {
+                        SwingUtilities.invokeLater(() -> {
+                            dbStatusLabel.setForeground(TEXT_MUTED);
+                            dbStatusLabel.setText(
+                                    "Connected to the server, but schema setup was canceled; PID checks will not be saved.");
+                        });
+                        return;
+                    }
+                    candidate.createMissingTables(missingTables);
+                }
+
+                Set<String> remainingTables = candidate.getMissingTables();
+                if (!remainingTables.isEmpty()) {
+                    throw new java.sql.SQLException(
+                            "Schema setup incomplete; missing tables: " + String.join(", ", remainingTables));
+                }
+
+                List<MySqlDatabase.PidCheckRecord> recentChecks = candidate.getRecentChecks(25);
+                connectedDatabase = candidate;
+                SwingUtilities.invokeLater(() -> {
+                    dbStatusLabel.setForeground(ACCENT_GREEN);
+                    dbStatusLabel.setText("Connected to " + connectionConfig.getDatabase()
+                            + " at " + connectionConfig.getHost() + ":" + connectionConfig.getPort()
+                            + ". PID check results will be saved automatically.");
+                    refreshDatabaseHistory(recentChecks);
+                });
+            } catch (Exception e) {
+                Throwable cause = e instanceof InvocationTargetException && e.getCause() != null
+                        ? e.getCause()
+                        : e;
+                connectedDatabase = null;
+                logger.error("LeakWatchGui", "Database connection or schema setup failed", cause);
+                SwingUtilities.invokeLater(() -> {
+                    dbStatusLabel.setForeground(ACCENT_RED);
+                    dbStatusLabel.setText("Database setup failed: " + cause.getMessage());
+                });
+            } finally {
+                SwingUtilities.invokeLater(() -> dbConnectButton.setEnabled(true));
+            }
+        }, "leakwatch-database-setup");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private boolean confirmDatabaseAction(String title, String message)
+            throws InterruptedException, InvocationTargetException {
+        AtomicBoolean approved = new AtomicBoolean(false);
+        SwingUtilities.invokeAndWait(() -> approved.set(
+                JOptionPane.showConfirmDialog(
+                        this,
+                        message,
+                        title,
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION));
+        return approved.get();
+    }
+
+    private void refreshDatabaseHistory(List<MySqlDatabase.PidCheckRecord> records) {
+        dbHistoryModel.setRowCount(0);
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                .withZone(ZoneId.systemDefault());
+        for (MySqlDatabase.PidCheckRecord record : records) {
+            dbHistoryModel.addRow(new Object[]{
+                    record.getCheckId(),
+                    record.getPid(),
+                    record.getProcessName(),
+                    record.getVerdict(),
+                    formatter.format(record.getCompletedAt()),
+                    String.format(Locale.US, "%+.2f", record.getHeapDeltaBytes() / 1024.0)
+            });
+        }
     }
 
     private JPanel buildStatusBar() {

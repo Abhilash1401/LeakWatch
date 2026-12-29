@@ -126,6 +126,7 @@ public final class LeakWatchMain {
         LeakWatchLogger logger = null;
         ScheduledExecutorService sampler = null;
         AtomicBoolean cleanedUp = new AtomicBoolean(false);
+        SimulatedWorkload workload = null;
 
         try {
             logger = new LeakWatchLogger(config.getOutputDirectory());
@@ -167,7 +168,7 @@ public final class LeakWatchMain {
             }, "leakwatch-shutdown-hook"));
 
             if (config.getMode() == LeakWatchConfig.Mode.DEMO) {
-                SimulatedWorkload workload = new SimulatedWorkload(config, logger, tracker);
+                workload = new SimulatedWorkload(config, logger, tracker);
                 workload.run();
             } else {
                 logger.info("LeakWatchMain", "MONITOR mode active. Observing JVM for 5 seconds...");
@@ -176,6 +177,12 @@ public final class LeakWatchMain {
 
             // Perform final cross-GC retention analysis & generate reports
             RetentionAnalyzer.AnalysisResult result = analyzer.analyze();
+            if (workload != null) {
+                logger.info("LeakWatchMain",
+                        "Simulated workload final state: leakyCache="
+                                + workload.getLeakyCacheSize()
+                                + ", listeners=" + workload.getListenerRegistrySize());
+            }
             reportGenerator.generate(result, tracker);
 
             logger.info("LeakWatchMain", "LeakWatch diagnostic session completed cleanly.");

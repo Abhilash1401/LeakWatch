@@ -1,5 +1,9 @@
 # LeakWatch — Pure Java Memory Leak Detection & Analysis Tool
 
+The Swing dashboard direction follows the [unslop](https://github.com/heydamir/unslop)
+design skill by Damir Sokolovsky, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 **LeakWatch** is a 100% pure Java (JDK 17+ / 21 compatible) memory leak detection and retention analysis tool built using standard Java monitoring, management, reference, and instrumentation APIs (`java.lang.management`, `WeakReference`, `PhantomReference`, `ReferenceQueue`, `WeakHashMap`, `StackWalker`, and optional `java.lang.instrument`).
 
 ## Architecture & Packages

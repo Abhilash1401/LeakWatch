@@ -58,13 +58,15 @@ import java.util.Locale;
  */
 public final class LeakWatchGui extends JFrame {
 
-    private static final Color BG_DARK = new Color(24, 28, 36);
-    private static final Color PANEL_DARK = new Color(33, 38, 48);
-    private static final Color ACCENT_BLUE = new Color(77, 154, 255);
-    private static final Color ACCENT_GREEN = new Color(72, 199, 142);
-    private static final Color ACCENT_RED = new Color(241, 70, 104);
-    private static final Color TEXT_LIGHT = new Color(230, 234, 240);
-    private static final Color TEXT_MUTED = new Color(156, 166, 184);
+    private static final Color BG_DARK = new Color(11, 13, 20);
+    private static final Color PANEL_DARK = new Color(17, 20, 28);
+    private static final Color RAISED_DARK = new Color(26, 30, 40);
+    private static final Color HAIRLINE = new Color(238, 240, 245, 20);
+    private static final Color ACCENT_BLUE = new Color(102, 163, 255);
+    private static final Color ACCENT_GREEN = new Color(76, 195, 138);
+    private static final Color ACCENT_RED = new Color(229, 72, 77);
+    private static final Color TEXT_LIGHT = new Color(238, 240, 245);
+    private static final Color TEXT_MUTED = new Color(122, 130, 150);
 
     private LeakWatchConfig config;
     private LeakWatchLogger logger;
@@ -90,6 +92,7 @@ public final class LeakWatchGui extends JFrame {
     private JLabel collectedKpiLabel;
     private JLabel suspectsKpiLabel;
     private JLabel statusLabel;
+    private JLabel statusDotLabel;
 
     // Chart & Tables
     private HeapChartPanel heapChartPanel;
@@ -159,11 +162,11 @@ public final class LeakWatchGui extends JFrame {
 
     private void initUi() {
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        setSize(1180, 760);
+        setSize(1280, 800);
         setMinimumSize(new Dimension(960, 620));
         setLocationRelativeTo(null);
         getContentPane().setBackground(BG_DARK);
-        setLayout(new BorderLayout(8, 8));
+        setLayout(new BorderLayout(12, 12));
 
         add(buildTopPanel(), BorderLayout.NORTH);
         add(buildCenterPanel(), BorderLayout.CENTER);
@@ -178,14 +181,17 @@ public final class LeakWatchGui extends JFrame {
     }
 
     private JPanel buildTopPanel() {
-        JPanel container = new JPanel(new BorderLayout(8, 8));
+        JPanel container = new JPanel(new BorderLayout(12, 12));
         container.setBackground(BG_DARK);
-        container.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
+        container.setBorder(BorderFactory.createEmptyBorder(12, 12, 0, 12));
 
         // Toolbar
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 6));
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 8));
         toolbar.setBackground(PANEL_DARK);
-        toolbar.setBorder(BorderFactory.createLineBorder(new Color(50, 58, 72)));
+        toolbar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(HAIRLINE),
+                BorderFactory.createEmptyBorder(4, 8, 4, 8)
+        ));
 
         cyclesSpinner = new JSpinner(new SpinnerNumberModel(config.getDemoCycles(), 1, 100, 1));
         intervalSpinner = new JSpinner(new SpinnerNumberModel((int) config.getSamplingIntervalMs(), 50, 5000, 50));
@@ -201,9 +207,9 @@ public final class LeakWatchGui extends JFrame {
         toolbar.add(styledLabel("GC Threshold:"));
         toolbar.add(gcThresholdSpinner);
 
-        runDemoButton = styledButton("Run Demo Workload", ACCENT_BLUE);
-        analyzeButton = styledButton("Trigger GC & Analyze", ACCENT_GREEN);
-        exportButton = styledButton("Export Reports", new Color(138, 109, 255));
+        runDemoButton = styledButton("Run workload", ACCENT_BLUE);
+        analyzeButton = styledButton("GC and analyze", RAISED_DARK);
+        exportButton = styledButton("Export reports", RAISED_DARK);
 
         runDemoButton.addActionListener(e -> onRunDemo());
         analyzeButton.addActionListener(e -> onAnalyzeAsync());
@@ -214,7 +220,7 @@ public final class LeakWatchGui extends JFrame {
         toolbar.add(exportButton);
 
         // KPI Strip
-        JPanel kpiGrid = new JPanel(new GridLayout(1, 5, 8, 8));
+        JPanel kpiGrid = new JPanel(new GridLayout(1, 5, 12, 12));
         kpiGrid.setBackground(BG_DARK);
 
         heapKpiLabel = createKpiValueLabel("-- MB");
@@ -254,28 +260,27 @@ public final class LeakWatchGui extends JFrame {
     }
 
     private JPanel buildPidMonitorTab() {
-        JPanel root = new JPanel(new BorderLayout(8, 8));
+        JPanel root = new JPanel(new BorderLayout(12, 12));
         root.setBackground(BG_DARK);
-        root.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        root.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
 
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 6));
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 8));
         controls.setBackground(PANEL_DARK);
-        controls.setBorder(BorderFactory.createLineBorder(new Color(50, 58, 72)));
+        controls.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(HAIRLINE),
+                BorderFactory.createEmptyBorder(4, 8, 4, 8)
+        ));
 
         pidComboBox = new JComboBox<>();
         pidComboBox.setEditable(true);
         pidComboBox.setPreferredSize(new Dimension(380, 28));
 
         pidDurationSpinner = new JSpinner(new SpinnerNumberModel(5, 2, 60, 1));
-        refreshPidsButton = styledButton("Refresh PIDs", new Color(75, 85, 105));
-        checkPidButton = styledButton("Check PID (Leaking / Safe)", ACCENT_BLUE);
-        JButton demoLeakingBtn = styledButton("Demo: Leaking", ACCENT_RED);
-        JButton demoSafeBtn = styledButton("Demo: Safe", ACCENT_GREEN);
+        refreshPidsButton = styledButton("Refresh", RAISED_DARK);
+        checkPidButton = styledButton("Check PID", ACCENT_BLUE);
 
         refreshPidsButton.addActionListener(e -> refreshPidList());
         checkPidButton.addActionListener(e -> onCheckPid());
-        demoLeakingBtn.addActionListener(e -> loadPidDemoData(true));
-        demoSafeBtn.addActionListener(e -> loadPidDemoData(false));
 
         controls.add(styledLabel("Target Java PID:"));
         controls.add(pidComboBox);
@@ -283,22 +288,24 @@ public final class LeakWatchGui extends JFrame {
         controls.add(pidDurationSpinner);
         controls.add(refreshPidsButton);
         controls.add(checkPidButton);
-        controls.add(demoLeakingBtn);
-        controls.add(demoSafeBtn);
 
-        JPanel verdictBox = new JPanel(new BorderLayout(6, 6));
+        JPanel verdictBox = new JPanel(new BorderLayout(8, 8));
         verdictBox.setBackground(PANEL_DARK);
-        verdictBox.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        verdictBox.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(HAIRLINE),
+                BorderFactory.createEmptyBorder(12, 12, 12, 12)
+        ));
 
-        pidVerdictLabel = new JLabel("VERDICT: Select or enter a running Java PID and click 'Check PID'");
-        pidVerdictLabel.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
-        pidVerdictLabel.setForeground(TEXT_LIGHT);
+        pidVerdictLabel = new JLabel("No PID check has run");
+        pidVerdictLabel.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 16));
+        pidVerdictLabel.setForeground(TEXT_MUTED);
 
         pidSummaryArea = new JTextArea(4, 60);
         pidSummaryArea.setEditable(false);
         pidSummaryArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        pidSummaryArea.setBackground(new Color(18, 21, 28));
+        pidSummaryArea.setBackground(BG_DARK);
         pidSummaryArea.setForeground(TEXT_LIGHT);
+        pidSummaryArea.setText("Select a running Java process, then start a check.");
 
         verdictBox.add(pidVerdictLabel, BorderLayout.NORTH);
         verdictBox.add(new JScrollPane(pidSummaryArea), BorderLayout.CENTER);
@@ -315,7 +322,7 @@ public final class LeakWatchGui extends JFrame {
         JTable pidClassesTable = new JTable(pidClassesModel);
         pidClassesTable.setRowHeight(24);
 
-        JPanel topStack = new JPanel(new BorderLayout(6, 6));
+        JPanel topStack = new JPanel(new BorderLayout(12, 12));
         topStack.setBackground(BG_DARK);
         topStack.add(controls, BorderLayout.NORTH);
         topStack.add(verdictBox, BorderLayout.CENTER);
@@ -324,60 +331,7 @@ public final class LeakWatchGui extends JFrame {
         root.add(new JScrollPane(pidClassesTable), BorderLayout.CENTER);
 
         refreshPidList();
-        loadPidDemoData(true);
         return root;
-    }
-
-    private void loadPidDemoData(boolean leaking) {
-        if (leaking) {
-            pidVerdictLabel.setText("[DEMO SAMPLE] PID 18420 VERDICT: LEAKING");
-            pidVerdictLabel.setForeground(ACCENT_RED);
-            pidSummaryArea.setText(
-                    "Reason       : Post-GC heap grew by +2480.50 KB (496.1 KB/s). "
-                            + "Top growing class 'com.example.cache.SessionCacheEntry' gained +1240 instances (+1984.00 KB) after GC.\n"
-                            + "Heap T1 -> T2: 18.40 MB -> 20.82 MB (delta +2480.50 KB, 496.1 KB/s)\n"
-                            + "Heap Usage   : 74.2% (max 28.00 MB)\n"
-                            + "GC Cycles    : 14 -> 22  |  (Sample demo data — select a real PID above and click 'Check PID' to inspect a live process)");
-
-            pidClassesModel.setRowCount(0);
-            pidClassesModel.addRow(new Object[]{"com.example.cache.SessionCacheEntry", 320, 1560, "+1240", "+1984.00"});
-            pidClassesModel.addRow(new Object[]{"[B (byte[])", 4100, 6820, "+2720", "+412.50"});
-            pidClassesModel.addRow(new Object[]{"java.util.HashMap$Node", 1850, 3090, "+1240", "+38.75"});
-            pidClassesModel.addRow(new Object[]{"com.example.events.UserListener", 45, 295, "+250", "+24.20"});
-            pidClassesModel.addRow(new Object[]{"java.lang.String", 9200, 9980, "+780", "+21.05"});
-
-            if (heapChartPanel != null) {
-                double[] demoSamples = {18.4, 18.9, 19.3, 19.8, 20.2, 20.82};
-                for (double s : demoSamples) {
-                    heapChartPanel.addSample(s);
-                }
-            }
-            if (statusLabel != null) {
-                statusLabel.setText("Loaded DEMO LEAKING sample data in 'Check Java PID' tab.");
-            }
-        } else {
-            pidVerdictLabel.setText("[DEMO SAMPLE] PID 24108 VERDICT: SAFE");
-            pidVerdictLabel.setForeground(ACCENT_GREEN);
-            pidSummaryArea.setText(
-                    "Reason       : Heap is stable after GC (delta -142.30 KB, usage 12.4%, no runaway class growth).\n"
-                            + "Heap T1 -> T2: 14.20 MB -> 14.06 MB (delta -142.30 KB, -28.5 KB/s)\n"
-                            + "Heap Usage   : 12.4% (max 113.50 MB)\n"
-                            + "GC Cycles    : 6 -> 8  |  (Sample demo data — select a real PID above and click 'Check PID' to inspect a live process)");
-
-            pidClassesModel.setRowCount(0);
-            pidClassesModel.addRow(new Object[]{"java.lang.String", 4120, 4128, "+8", "+0.19"});
-            pidClassesModel.addRow(new Object[]{"java.util.concurrent.ConcurrentHashMap$Node", 310, 312, "+2", "+0.06"});
-
-            if (heapChartPanel != null) {
-                double[] demoSamples = {14.2, 15.1, 16.4, 14.8, 14.1, 14.06};
-                for (double s : demoSamples) {
-                    heapChartPanel.addSample(s);
-                }
-            }
-            if (statusLabel != null) {
-                statusLabel.setText("Loaded DEMO SAFE sample data in 'Check Java PID' tab.");
-            }
-        }
     }
 
     private void refreshPidList() {
@@ -476,7 +430,7 @@ public final class LeakWatchGui extends JFrame {
         suspectDetailArea = new JTextArea();
         suspectDetailArea.setEditable(false);
         suspectDetailArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        suspectDetailArea.setBackground(new Color(18, 21, 28));
+        suspectDetailArea.setBackground(BG_DARK);
         suspectDetailArea.setForeground(TEXT_LIGHT);
         suspectDetailArea.setText("Select a leak suspect row above to inspect its reason, allocation sites, and stack trace.");
 
@@ -537,7 +491,7 @@ public final class LeakWatchGui extends JFrame {
         logArea = new JTextArea();
         logArea.setEditable(false);
         logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        logArea.setBackground(new Color(18, 21, 28));
+        logArea.setBackground(BG_DARK);
         logArea.setForeground(TEXT_LIGHT);
         JPanel panel = new JPanel(new BorderLayout());
         panel.add(new JScrollPane(logArea), BorderLayout.CENTER);
@@ -547,7 +501,10 @@ public final class LeakWatchGui extends JFrame {
     private JPanel buildStatusBar() {
         JPanel bar = new JPanel(new BorderLayout());
         bar.setBackground(PANEL_DARK);
-        bar.setBorder(BorderFactory.createEmptyBorder(6, 12, 6, 12));
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, HAIRLINE),
+                BorderFactory.createEmptyBorder(8, 12, 8, 12)
+        ));
 
         statusLabel = new JLabel("Ready | Output directory: " + config.getOutputDirectory().toAbsolutePath());
         statusLabel.setForeground(TEXT_MUTED);
@@ -555,7 +512,13 @@ public final class LeakWatchGui extends JFrame {
 
         JLabel agentLabel = new JLabel("Agent: " + (LeakWatchAgent.isAgentAttached() ? "ATTACHED" : "IN-PROCESS"));
         agentLabel.setForeground(TEXT_MUTED);
-        bar.add(agentLabel, BorderLayout.EAST);
+        JPanel statusRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        statusRight.setOpaque(false);
+        statusDotLabel = new JLabel("\u25CF");
+        statusDotLabel.setForeground(ACCENT_GREEN);
+        statusRight.add(statusDotLabel);
+        statusRight.add(agentLabel);
+        bar.add(statusRight, BorderLayout.EAST);
         return bar;
     }
 
@@ -771,36 +734,41 @@ public final class LeakWatchGui extends JFrame {
     private static JLabel styledLabel(String text) {
         JLabel label = new JLabel(text);
         label.setForeground(TEXT_LIGHT);
+        label.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
         return label;
     }
 
     private static JButton styledButton(String text, Color bg) {
         JButton btn = new JButton(text);
         btn.setBackground(bg);
-        btn.setForeground(Color.WHITE);
+        btn.setForeground(bg.equals(ACCENT_BLUE) ? new Color(10, 17, 28) : TEXT_LIGHT);
         btn.setFocusPainted(false);
         btn.setOpaque(true);
-        btn.setBorderPainted(false);
+        btn.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(bg.equals(ACCENT_BLUE) ? ACCENT_BLUE : HAIRLINE),
+                BorderFactory.createEmptyBorder(8, 16, 8, 16)
+        ));
+        btn.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 13));
         return btn;
     }
 
     private static JLabel createKpiValueLabel(String initial) {
         JLabel lbl = new JLabel(initial);
-        lbl.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
+        lbl.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 16));
         lbl.setForeground(TEXT_LIGHT);
         return lbl;
     }
 
     private static JPanel createKpiCard(String title, JLabel valueLabel, Color accent) {
-        JPanel card = new JPanel(new BorderLayout(4, 4));
+        JPanel card = new JPanel(new BorderLayout(8, 8));
         card.setBackground(PANEL_DARK);
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(2, 0, 0, 0, accent),
-                BorderFactory.createEmptyBorder(8, 10, 8, 10)
+                BorderFactory.createMatteBorder(0, 2, 0, 0, accent),
+                BorderFactory.createEmptyBorder(12, 12, 12, 12)
         ));
         JLabel titleLbl = new JLabel(title);
         titleLbl.setForeground(TEXT_MUTED);
-        titleLbl.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
+        titleLbl.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
         card.add(titleLbl, BorderLayout.NORTH);
         card.add(valueLabel, BorderLayout.CENTER);
         return card;
@@ -814,9 +782,9 @@ public final class LeakWatchGui extends JFrame {
         private final List<Double> samples = new ArrayList<>();
 
         HeapChartPanel() {
-            setBackground(new Color(18, 21, 28));
+            setBackground(BG_DARK);
             setBorder(BorderFactory.createTitledBorder(
-                    BorderFactory.createLineBorder(new Color(50, 58, 72)),
+                    BorderFactory.createLineBorder(HAIRLINE),
                     "Live Heap Usage (MB)",
                     0, 0, null, TEXT_MUTED
             ));

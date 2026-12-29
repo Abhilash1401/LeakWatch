@@ -4,6 +4,7 @@ import com.leakwatch.analyzer.LeakSuspect;
 import com.leakwatch.analyzer.RetentionAnalyzer;
 import com.leakwatch.config.LeakWatchConfig;
 import com.leakwatch.config.LeakWatchLogger;
+import com.leakwatch.database.MySqlConnectionConfig;
 import com.leakwatch.report.ReportGenerator;
 import com.leakwatch.tracker.AllocationTracker;
 import com.leakwatch.tracker.HeapMonitor;
@@ -39,6 +40,7 @@ public final class LeakWatchSelfTest {
         System.out.println("=== LeakWatch Pure Java Self-Test Suite ===");
 
         testConfigValidation();
+        testDatabaseConfigValidation();
         testGcReclamationAndLeakDetection(outputDir);
 
         System.out.println("=== ALL LEAKWATCH SELF-TESTS PASSED ===");
@@ -62,6 +64,31 @@ public final class LeakWatchSelfTest {
         assertTrue(rejectedInvalidHeap, "Config must reject heapUsageThresholdPercent > 100");
 
         System.out.println("[PASS] testConfigValidation");
+    }
+
+    private static void testDatabaseConfigValidation() {
+        MySqlConnectionConfig valid = new MySqlConnectionConfig(
+                "localhost", 3306, "leakwatch", "leakwatch_user", "do-not-log-this", true);
+        assertTrue(!valid.toString().contains("do-not-log-this"),
+                "Database connection settings must not expose the password");
+
+        boolean rejectedInvalidPort = false;
+        try {
+            new MySqlConnectionConfig("localhost", 65536, "leakwatch", "user", "", true);
+        } catch (IllegalArgumentException expected) {
+            rejectedInvalidPort = true;
+        }
+        assertTrue(rejectedInvalidPort, "Database connection config must reject invalid ports");
+
+        boolean rejectedInvalidDatabase = false;
+        try {
+            new MySqlConnectionConfig("localhost", 3306, "bad-name;", "user", "", true);
+        } catch (IllegalArgumentException expected) {
+            rejectedInvalidDatabase = true;
+        }
+        assertTrue(rejectedInvalidDatabase, "Database names must reject SQL identifier characters");
+
+        System.out.println("[PASS] testDatabaseConfigValidation");
     }
 
     private static void testGcReclamationAndLeakDetection(Path outputDir) throws Exception {

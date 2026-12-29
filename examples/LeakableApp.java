@@ -15,6 +15,7 @@ public final class LeakableApp {
     }
 
     public static void main(String[] args) throws InterruptedException {
+        System.setProperty("java.rmi.server.hostname", "127.0.0.1");
         int maxRetainedMb = parseMaxRetainedMb(args);
         long maxPayloads = (maxRetainedMb * 1024L * 1024L) / BYTES_PER_PAYLOAD;
 
